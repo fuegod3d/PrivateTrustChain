@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Private Trust Chain — FHEVM</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+
+<style>
+  body {
+    background: linear-gradient(135deg, #022c22, #065f46, #0d9488);
+    font-family: 'Inter', sans-serif;
+    color: #e0f2f1;
+    min-height: 100vh;
+    padding-bottom: 60px;
+  }
+
+  .cyber-box {
+    border: 2px solid rgba(0, 255, 204, 0.4);
+    border-radius: 18px;
+    padding: 22px;
+    background: rgba(0,0,0,0.2);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 0 25px rgba(0,255,200,0.15);
+  }
+
+  .btn {
+    padding: 12px 18px;
+    border-radius: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.2s;
+    width: 100%;
+    border: none;
+  }
+
+  .btn-connect {
+    background: #0d9488;
+    box-shadow: 0 0 12px rgba(13,148,136,0.6);
+  }
+
+  .btn-connect:hover { background: #0f766e; }
+
+  .btn-primary {
+    background: #14b8a6;
+    box-shadow: 0 0 16px rgba(20,184,166,0.6);
+  }
+
+  .btn-primary:hover { background: #0d9488; }
+
+  .btn-yellow {
+    background: #fbbf24;
+    color: #78350f;
+    box-shadow: 0 0 16px rgba(251,191,36,0.5);
+  }
+
+  .btn-yellow:hover { background: #f59e0b; }
+
+  input {
+    padding: 12px;
+    border-radius: 12px;
+    margin-bottom: 8px;
+    background: rgba(255,255,255,0.2);
+    border: 1px solid rgba(0,255,200,0.2);
+    color: #e0f2f1;
+  }
+
+  #log {
+    height: 160px;
+    overflow-y: auto;
+    background: rgba(255,255,255,0.15);
+    padding: 12px;
+    border-radius: 14px;
+    color: white;
+    font-size: 13px;
+  }
+</style>
+</head>
+
+<body class="p-6">
+
+<header class="flex justify-between items-center mb-6">
+  <h1 class="text-3xl font-extrabold tracking-wide">🔗 Private Trust Chain</h1>
+
+  <button id="connectBtn" class="btn btn-connect w-40">Connect</button>
+</header>
+
+<div class="grid md:grid-cols-2 gap-6">
+
+  <!-- LEFT -->
+  <div class="cyber-box">
+    <h2 class="text-xl font-semibold mb-3">Add Trust Link</h2>
+
+    <input id="chainName" placeholder="Chain Name (string)"/>
+    <input id="chainNote" placeholder="Note (optional)"/>
+
+    <input id="chainId" placeholder="Chain ID (string)"/>
+    <input id="trustScore" type="number" min="0" max="65535" placeholder="Encrypted trust value"/>
+
+    <button id="add" class="btn btn-primary mt-2">Encrypt & Add Trust</button>
+    <p id="status1" class="mt-2 text-sm"></p>
+  </div>
+
+  <!-- RIGHT -->
+  <div class="cyber-box">
+    <h2 class="text-xl font-semibold mb-3">Reveal Chain Trust</h2>
+
+    <input id="chainReveal" placeholder="Chain ID (string)"/>
+
+    <button id="makePublic" class="btn btn-yellow mt-2">Make Public</button>
+    <button id="getHandle" class="btn btn-primary mt-2">Get Handle</button>
+    <button id="decrypt" class="btn btn-connect mt-2">Public Decrypt</button>
+
+    <p class="mt-3 font-semibold">Encrypted Handle:</p>
+    <p id="hbox" class="text-sm break-all"></p>
+
+    <p class="mt-3 font-semibold">Trust Score:</p>
+    <p id="result" class="text-2xl font-bold"></p>
+
+    <p id="status2" class="mt-2 text-sm"></p>
+  </div>
+
+</div>
+
+<div class="cyber-box mt-6">
+  <h2 class="text-lg font-semibold mb-2">📜 Logs</h2>
+  <div id="log"></div>
+</div>
+
+<script type="module">
+import { BrowserProvider, Contract, getAddress, keccak256, toUtf8Bytes } 
+  from "https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm";
+
+import { initSDK, createInstance, SepoliaConfig } 
+  from "https://cdn.zama.org/relayer-sdk-js/0.3.0-5/relayer-sdk-js.js";
+
+const CONTRACT = "0x16004f411E00d5099eb5602e7Ad05B6E96c1465d";
+
+const ABI = [
+  { "inputs":[{"type":"bytes32","name":"chainId"}],"name":"initChain","outputs":[],"stateMutability":"nonpayable","type":"function" },
+  { "inputs":[{"type":"bytes32","name":"chainId"},{"type":"bytes32","name":"extTrust"},{"type":"bytes","name":"att"}],"name":"addTrust","outputs":[],"stateMutability":"nonpayable","type":"function" },
+  { "inputs":[{"type":"bytes32","name":"chainId"}],"name":"makePublic","outputs":[],"stateMutability":"nonpayable","type":"function" },
+  { "inputs":[{"type":"bytes32","name":"chainId"}],"name":"trustHandle","outputs":[{"type":"bytes32"}],"stateMutability":"view","type":"function" }
+];
+
+const $ = (s)=>document.querySelector(s);
+const log = (msg)=>{ $("#log").innerText += msg + "\n"; };
+
+let provider, signer, relayer, contract, addr;
+
+// CONNECT WALLET
+// CONNECT WALLET
+$("#connectBtn").onclick = async () => {
+  provider = new BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  signer = await provider.getSigner();
+  addr = await signer.getAddress();
+
+  console.log('[CONNECT] Wallet:', addr);
+  $("#connectBtn").innerText = addr.slice(0,6)+"..."+addr.slice(-4);
+  log("Wallet connected: " + addr);
+
+  contract = new Contract(getAddress(CONTRACT), ABI, signer);
+  console.log('[CONNECT] Contract instance created:', CONTRACT);
+
+  await initSDK();
+  relayer = await createInstance({
+    ...SepoliaConfig,
+    relayerUrl: "https://relayer.testnet.zama.cloud",
+    network: window.ethereum
+  });
+  console.log('[CONNECT] Relayer instance created');
+};
+
+
+// ADD TRUST
+$("#add").onclick = async () => {
+  try{
+    $("#status1").textContent = "Encrypting…";
+
+    const chainIdStr = $("#chainId").value;
+    const chainId = keccak256(toUtf8Bytes(chainIdStr));
+    const score = parseInt($("#trustScore").value);
+    console.log('[ADD TRUST] Chain name:', $("#chainName").value, 'Note:', $("#chainNote").value, 'ChainId:', chainIdStr, 'Keccak:', chainId, 'Score:', score);
+
+    const enc = relayer.createEncryptedInput(getAddress(CONTRACT), addr);
+    enc.add16(BigInt(score));
+    const { handles, inputProof } = await enc.encrypt();
+    console.log('[ADD TRUST] handle:', handles[0], 'attestation:', inputProof);
+
+    const tx = await contract.addTrust(chainId, handles[0], inputProof);
+    console.log('[ADD TRUST] Tx sent:', tx.hash);
+    await tx.wait();
+
+    $("#status1").textContent = "Trust added ✔";
+    log("Trust added");
+  }catch(e){
+    $("#status1").textContent = "Error: " + (e.message || e.reason);
+    log("ERROR: " + e.message);
+    console.error('[ADD TRUST] ERROR:', e);
+  }
+};
+
+
+// MAKE PUBLIC
+$("#makePublic").onclick = async () => {
+  try{
+    const chainIdStr = $("#chainReveal").value;
+    const chainId = keccak256(toUtf8Bytes(chainIdStr));
+    console.log('[MAKE PUBLIC] ChainId:', chainIdStr, 'Keccak:', chainId);
+
+    const tx = await contract.makePublic(chainId);
+    console.log('[MAKE PUBLIC] Tx sent:', tx.hash);
+    await tx.wait();
+
+    $("#status2").textContent = "Made public ✔";
+    log("Made public");
+  }catch(e){
+    $("#status2").textContent = "Error: " + (e.message || e.reason);
+    log("ERROR: " + e.message);
+    console.error('[MAKE PUBLIC] ERROR:', e);
+  }
+};
+
+
+// GET HANDLE
+$("#getHandle").onclick = async () => {
+  try{
+    const chainIdStr = $("#chainReveal").value;
+    const chainId = keccak256(toUtf8Bytes(chainIdStr));
+    console.log('[GET HANDLE] ChainId:', chainIdStr, 'Keccak:', chainId);
+
+    const h = await contract.trustHandle(chainId);
+    $("#hbox").textContent = h;
+    $("#status2").textContent = "Handle loaded ✔";
+    log("Handle loaded");
+    console.log('[GET HANDLE] Handle:', h);
+  }catch(e){
+    $("#status2").textContent = "Error: " + (e.message || e.reason);
+    log("ERROR: " + (e.message || e.reason));
+    console.error('[GET HANDLE] ERROR:', e);
+  }
+};
+
+
+// DECRYPT
+$("#decrypt").onclick = async () => {
+  try{
+    $("#status2").textContent = "Decrypting…";
+
+    const h = $("#hbox").textContent.trim();
+    console.log('[DECRYPT] Handle:', h);
+
+    const out = await relayer.publicDecrypt([h]);
+    const result = out[h];
+    console.log('[DECRYPT] Public decrypt result:', result);
+
+    $("#result").textContent = result;
+    $("#status2").textContent = "Decrypted ✔";
+    log("Decrypted: " + result);
+  }catch(e){
+    $("#status2").textContent = "Error: " + (e.message || e.reason);
+    log("ERROR: " + (e.message || e.reason));
+    console.error('[DECRYPT] ERROR:', e);
+  }
+};
+
+</script>
+
+</body>
+</html>
